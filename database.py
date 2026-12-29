@@ -1,65 +1,55 @@
-import aiosqlite
 import os
+import aiosqlite
 
 from config import DATABASE_PATH
 
 
 async def init_db():
-    os.makedirs("data", exist_ok=True)
+    folder = os.path.dirname(DATABASE_PATH)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
         await db.execute("""
-            CREATE TABLE IF NOT EXISTS snapshots (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_key TEXT UNIQUE,
-                event_date TEXT,
-                event_time TEXT,
-                tickets_count INTEGER,
-                available INTEGER,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            CREATE TABLE IF NOT EXISTS subscribers (
+                chat_id INTEGER PRIMARY KEY
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS dates (
+                event_date TEXT PRIMARY KEY
             )
         """)
         await db.commit()
 
 
-async def get_snapshot():
+async def add_subscriber(chat_id):
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        async with db.execute(
-            "SELECT session_key, event_date, event_time, "
-            "tickets_count, available FROM snapshots"
-        ) as cursor:
+        await db.execute(
+            "INSERT OR IGNORE INTO subscribers (chat_id) VALUES (?)",
+            (chat_id,)
+        )
+        await db.commit()
+
+
+async def get_subscribers():
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        async with db.execute("SELECT chat_id FROM subscribers") as cursor:
             rows = await cursor.fetchall()
-
-    return {
-        row[0]: {
-            "date": row[1],
-            "time": row[2],
-            "tickets": row[3],
-            "available": row[4]
-        }
-        for row in rows
-    }
+    return [row[0] for row in rows]
 
 
-async def save_snapshot(sessions):
+async def get_known_dates():
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        for session in sessions:
-            await db.execute("""
-                INSERT INTO snapshots (
-                    session_key, event_date, event_time,
-                    tickets_count, available
-                )
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(session_key) DO UPDATE SET
-                    tickets_count = excluded.tickets_count,
-                    available = excluded.available,
-                    updated_at = CURRENT_TIMESTAMP
-            """, (
-                session["key"],
-                session["date"],
-                session["time"],
-                session.get("tickets"),
-                session.get("available", 1)
-            ))
+        async with db.execute("SELECT event_date FROM dates") as cursor:
+            rows = await cursor.fetchall()
+    return {row[0] for row in rows}
 
+
+async def save_dates(dates):
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.executemany(
+            "INSERT OR IGNORE INTO dates (event_date) VALUES (?)",
+            [(event_date,) for event_date in dates]
+        )
         await db.commit()
